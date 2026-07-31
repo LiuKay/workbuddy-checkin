@@ -1,0 +1,4 @@
+interface:
+  display_name: "WorkBuddy 签到"
+  short_description: "使用当前 WorkBuddy 登录状态完成每日签到并识别重复签到"
+  default_prompt: "使用 $workbuddy-checkin 为当前 WorkBuddy 账号签到。"
