@@ -1,20 +1,76 @@
-# workbuddy-checkin 
+# WorkBuddy 自动签到
 
-## WorkBuddy 自动签到 Skill
+这是一个 WorkBuddy 技能，可以帮你完成一次签到，也可以让电脑每天在指定时间自动签到。目前支持 macOS 和 Windows。
 
-安装方式：
-一、下载压缩包，在 WorkBuddy 的“技能”中文“添加技能“即可。
-二、或者，告诉你的 WorkBuddy，请帮我安装这个技能：https://github.com/LiuKay/workbuddy-checkin
+设置好以后，签到由 macOS 或 Windows 自己执行：不需要每天打开 WorkBuddy，也不需要每天再次调用这个技能。
 
-### 试用一下？
+## 最简单的使用方法
 
-把下面这段贴进对话框：
+### 1. 安装技能
 
-> /workbuddy-checkin 帮我签到
+在 WorkBuddy 的“技能”页面选择“添加技能”，导入这个项目：
 
-### 自动化
-安装完了之后设置自动化：
-然后在”自动化“里面添加这个技能，设定每天签到的时间就行啦。
+[下载 workbuddy-checkin](https://github.com/LiuKay/workbuddy-checkin)
 
-或者让你的 WorkBuddy 自己设置：
-> 帮我设置自动化，使用 /workbuddy-checkin 这个技能每天早上9点签到。
+也可以直接对 WorkBuddy 说：
+
+> 请帮我安装这个技能：https://github.com/LiuKay/workbuddy-checkin
+
+### 2. 先登录一次 WorkBuddy
+
+第一次设置自动签到前，请先打开 WorkBuddy 并登录账号。登录成功后，不需要一直开着 WorkBuddy。
+
+### 3. 直接告诉 WorkBuddy 要做什么
+
+不需要打开终端或输入命令，直接在对话框里说：
+
+> 帮我签到。
+
+> 帮我设置每天早上 9 点自动签到。
+
+> 查看自动签到状态。
+
+> 取消自动签到。
+
+想改时间也直接说，例如：
+
+> 把自动签到改成每天晚上 10 点。
+
+如果没有说具体时间，WorkBuddy 会先问你每天几点签到。
+
+## 设置后会发生什么
+
+- macOS 和 Windows 都使用系统自带的定时功能，不需要安装其他软件。
+- 到点后系统直接运行签到脚本，不会打开 WorkBuddy。
+- 电脑关机时无法签到；建议设置的时间电脑处于开机状态，并登录当前用户。
+- 取消或改时间也只要告诉 WorkBuddy，不需要重新安装技能。
+
+## 登录状态需要多久确认一次？
+
+自动签到使用电脑里保存的 WorkBuddy / CodeBuddy CN 登录状态，不会自动登录或刷新登录状态。
+
+按当前登录状态的有效期，建议至少每 **60 天打开一次 WorkBuddy**，确认账号仍然登录。不是每天都要打开。
+
+如果签到提示“WorkBuddy 已退出登录”：
+
+1. 打开 WorkBuddy，重新登录。
+2. 对 WorkBuddy 说“帮我签到”，确认能正常签到。
+3. 通常不需要重新安装或设置定时任务。
+
+## 如果你想自己输入命令（一般不需要）
+
+macOS：
+
+```sh
+python3 "<技能文件夹>/scripts/schedule.py" --time 09:00
+```
+
+Windows PowerShell：
+
+```powershell
+py "<技能文件夹>\scripts\schedule.py" --time 09:00
+```
+
+查看状态时使用 `--status`，取消任务时使用 `--remove`。其中 `09:00` 可以换成你想设置的时间。
+
+如果你已经在使用 WorkBuddy 自带的“自动化”功能，也可以继续使用；上面的系统定时任务适合希望 WorkBuddy 不打开也能自动签到的情况。
