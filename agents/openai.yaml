@@ -1,4 +1,4 @@
 interface:
   display_name: "WorkBuddy 签到"
-  short_description: "签到并管理当前账号的系统定时签到"
-  default_prompt: "使用 $workbuddy-checkin 为当前 WorkBuddy 账号签到，或按要求设置、查看、取消系统定时签到。"
+  short_description: "签到并优先使用系统任务管理自动签到"
+  default_prompt: "使用 $workbuddy-checkin 签到；设置自动签到时先申请系统定时任务权限，被拒绝后改用 WorkBuddy 自动化。"
