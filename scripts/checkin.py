@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
-"""使用 Python 标准库完成一次 WorkBuddy/CodeBuddy CN 签到。"""
+"""使用 Python 标准库完成一次 WorkBuddy/CodeBuddy CN 签到。
 
+凭据读取顺序：
+1. --token 命令行参数（临时用，注意命令行历史可能留存）
+2. WORKBUDDY_ACCESS_TOKEN / CODEBUDDY_ACCESS_TOKEN 环境变量（推荐）
+3. WorkBuddy 登录文件中的明文 accessToken（老版本客户端）
+
+新版客户端把 accessToken 加密存放在受保护的信封中，脚本无法解密；遇到该
+情况会给出明确提示，请改用上面两种方式显式提供 token。
+"""
+
+import argparse
 import json
 import os
 import stat
@@ -12,6 +22,15 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 BASE_URL = "https://www.codebuddy.cn"
 URL = f"{BASE_URL}/v2/billing/meter/daily-checkin"
 STATUS_PATHS = ("/v2/billing/meter/checkin-activity-status", "/v2/billing/meter/checkin-status")
+
+TOKEN_ENV_VARS = ("WORKBUDDY_ACCESS_TOKEN", "CODEBUDDY_ACCESS_TOKEN")
+UID_ENV_VARS = ("WORKBUDDY_UID", "CODEBUDDY_UID")
+ENTERPRISE_ENV_VARS = ("WORKBUDDY_ENTERPRISE_ID", "CODEBUDDY_ENTERPRISE_ID")
+DOMAIN_ENV_VARS = ("WORKBUDDY_DOMAIN", "CODEBUDDY_DOMAIN")
+ENCRYPTED_TOKEN_MESSAGE = (
+    "登录文件中的 access token 已被新版 WorkBuddy 加密，脚本无法解密。"
+    "请设置环境变量 WORKBUDDY_ACCESS_TOKEN 后重试，或改用客户端自带签到入口。"
+)
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -52,7 +71,42 @@ def read_login_file(path):
     return data
 
 
-def load_credentials(env=os.environ, home=None, platform=sys.platform):
+def env_value(env, names):
+    for name in names:
+        value = env.get(name)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def split_token(raw):
+    """兼容老登录文件里 "uid+token" 的写法。"""
+    raw = raw.strip()
+    if "+" in raw:
+        token_uid, token = (part.strip() for part in raw.split("+", 1))
+    else:
+        token_uid, token = "", raw
+    return token_uid, token
+
+
+def credentials_from_token(raw_token, env):
+    token_uid, token = split_token(raw_token)
+    if not token:
+        raise ValueError("提供的 access token 为空")
+    return {
+        "token": token,
+        "uid": env_value(env, UID_ENV_VARS) or token_uid,
+        "enterprise_id": env_value(env, ENTERPRISE_ENV_VARS),
+        "domain": env_value(env, DOMAIN_ENV_VARS),
+    }
+
+
+def load_credentials(env=os.environ, home=None, platform=sys.platform, token=None):
+    # 显式提供的 token 完全绕开登录文件：即使文件已加密、被标记退出登录也能用。
+    explicit_token = token if token is not None else env_value(env, TOKEN_ENV_VARS)
+    if explicit_token:
+        return credentials_from_token(explicit_token, env)
+
     path = default_auth_file(env, home, platform)
     if Path(f"{path}.logged-out").exists():
         raise ValueError("WorkBuddy 已退出登录，请先在客户端登录")
@@ -61,18 +115,20 @@ def load_credentials(env=os.environ, home=None, platform=sys.platform):
         raise ValueError(f"未找到 WorkBuddy 登录文件：{path}")
     auth = data.get("auth") if isinstance(data.get("auth"), dict) else {}
     file_token = auth.get("accessToken") or auth.get("access_token") or ""
-    token = file_token.strip() if isinstance(file_token, str) else ""
 
-    if "+" in token:
-        token_uid, token = (part.strip() for part in token.split("+", 1))
-    else:
-        token_uid = ""
-    if not token:
+    if isinstance(file_token, dict):
+        if "$wbEncrypted" in file_token or "envelope" in file_token:
+            raise ValueError(ENCRYPTED_TOKEN_MESSAGE)
+        raise ValueError("WorkBuddy 登录文件中的 accessToken 格式无法识别")
+
+    file_token = file_token.strip() if isinstance(file_token, str) else ""
+    token_uid, file_token = split_token(file_token)
+    if not file_token:
         raise ValueError("WorkBuddy 登录文件缺少 access token")
 
     account = data.get("account") if isinstance(data.get("account"), dict) else {}
     return {
-        "token": token,
+        "token": file_token,
         "uid": str(account.get("uid") or account.get("id") or token_uid).strip(),
         "enterprise_id": str(
             account.get("enterpriseId") or account.get("enterprise_id") or ""
@@ -108,11 +164,19 @@ def request_json(url, headers):
         with build_opener(NoRedirects).open(request, timeout=30) as response:
             raw = response.read().decode("utf-8")
     except HTTPError as error:
+        body = None
         try:
             body = json.loads(error.read().decode("utf-8"))
-            message = body.get("message") if isinstance(body, dict) else None
         except (json.JSONDecodeError, UnicodeDecodeError):
-            message = None
+            pass
+        message = body.get("message") if isinstance(body, dict) else None
+        if not message and isinstance(body, dict):
+            message = body.get("error_description") or body.get("error")
+            data = body.get("data")
+            if not message and isinstance(data, dict):
+                message = data.get("msg")
+        if not message and error.code in (401, 403):
+            message = "access token 无效或已过期，请检查 WORKBUDDY_ACCESS_TOKEN 或客户端登录态"
         raise ValueError(f"HTTP {error.code}：{message or error.reason}") from error
     try:
         body = json.loads(raw)
@@ -185,20 +249,57 @@ def parse_response(body):
 def self_test():
     import tempfile
 
-    with tempfile.TemporaryDirectory() as home:
+    def make_home(tmp, token_json):
+        home = Path(tmp)
         path = default_auth_file({}, home, "linux")
-        path.parent.mkdir(parents=True)
-        path.write_text(
-            '{"auth":{"accessToken":"uid+file-token","domain":"cn"},"account":{"uid":"file-uid"}}',
-            encoding="utf-8",
-        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(token_json, encoding="utf-8")
+        return home
+
+    # 1. 老客户端明文 token 仍然可用
+    with tempfile.TemporaryDirectory() as tmp:
+        home = make_home(tmp, '{"auth":{"accessToken":"uid+file-token","domain":"cn"},"account":{"uid":"file-uid"}}')
         credentials = load_credentials({}, home, "linux")
         headers = build_headers(credentials)
         assert headers["Authorization"] == "Bearer file-token"
         assert headers["X-User-Id"] == "file-uid"
         assert headers["X-Domain"] == "cn"
-    assert str(default_auth_file({}, "/home/me", "linux")) == "/home/me/.local/share/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info"
-    assert str(default_auth_file({"LOCALAPPDATA": "C:/Users/me/AppData/Local"}, "C:/Users/me", "win32")) == "C:/Users/me/AppData/Local/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info"
+
+    # 2. 新版加密 token 给出可操作提示
+    encrypted = '{"auth":{"accessToken":{"$wbEncrypted":1,"envelope":"xxxx"}},"account":{"uid":"u"}}'
+    with tempfile.TemporaryDirectory() as tmp:
+        home = make_home(tmp, encrypted)
+        try:
+            load_credentials({}, home, "linux")
+        except ValueError as error:
+            assert "加密" in str(error) and "WORKBUDDY_ACCESS_TOKEN" in str(error)
+        else:
+            raise AssertionError("加密 token 应报错")
+
+    # 3. 环境变量 token 覆盖加密文件，且忽略 .logged-out 标记
+    with tempfile.TemporaryDirectory() as tmp:
+        home = make_home(tmp, encrypted)
+        Path(f"{default_auth_file({}, home, 'linux')}.logged-out").write_text("", encoding="utf-8")
+        credentials = load_credentials(
+            {"WORKBUDDY_ACCESS_TOKEN": "env-uid+env-token", "WORKBUDDY_UID": "env-uid"},
+            home,
+            "linux",
+        )
+        assert credentials["token"] == "env-token"
+        assert credentials["uid"] == "env-uid"
+
+    # 4. --token 参数优先于环境变量
+    credentials = load_credentials(
+        {"WORKBUDDY_ACCESS_TOKEN": "env-token"}, token="arg-uid+arg-token"
+    )
+    assert credentials["token"] == "arg-token" and credentials["uid"] == "arg-uid"
+
+    assert default_auth_file({}, "/home/me", "linux") == Path(
+        "/home/me/.local/share/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info"
+    )
+    assert default_auth_file(
+        {"LOCALAPPDATA": "C:/Users/me/AppData/Local"}, "C:/Users/me", "win32"
+    ) == Path("C:/Users/me/AppData/Local/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info")
     assert NoRedirects().redirect_request(None, None, 302, "", {}, "https://example.com") is None
     already = already_checked_result({"todayCheckedIn": True, "todayCredit": 5})
     assert already and already["status"] == "already_checked" and already["credit"] == 5
@@ -221,21 +322,28 @@ def self_test():
     print("自检通过")
 
 
-def main():
-    if sys.argv[1:] == ["--self-test"]:
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="使用当前 WorkBuddy/CodeBuddy CN 账号签到")
+    parser.add_argument("--self-test", action="store_true", help="运行本地自检")
+    parser.add_argument(
+        "--token",
+        metavar="TOKEN",
+        help="显式指定 access token；命令行历史可能留存，优先使用环境变量 WORKBUDDY_ACCESS_TOKEN",
+    )
+    args = parser.parse_args(argv)
+
+    if args.self_test:
         self_test()
         return
-    if sys.argv[1:]:
-        raise SystemExit("用法：checkin.py [--self-test]")
 
     try:
-        headers = build_headers(load_credentials())
+        headers = build_headers(load_credentials(token=args.token))
         status = get_checkin_status(headers)
         result = already_checked_result(status) if status else None
         if result is None:
             result = parse_response(request_json(URL, headers))
     except (URLError, TimeoutError, ValueError) as error:
-        raise SystemExit(f"签到失败：{error}")
+        raise SystemExit(f"签到失败：{error}") from error
 
     print(json.dumps(result, ensure_ascii=False))
 

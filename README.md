@@ -69,6 +69,38 @@
 2. 对 WorkBuddy 说“帮我签到”，确认能正常签到。
 3. 通常不需要重新安装或设置定时任务。
 
+## 新版客户端：手动提供 access token（兜底方案）
+
+如果签到提示「登录文件中的 access token 已被新版 WorkBuddy 加密，脚本无法解密」，这不是登录失效，也不需要重新安装技能。
+
+原因是新版客户端把 token 放进了加密信封，解密密钥只在客户端进程内存中，由客户端自己使用；独立运行的签到脚本读不到，也无法解密。这是客户端的安全设计。遇到这种情况有两条路：
+
+- **推荐**：使用客户端自带的签到入口。
+- **高级用法**：自己提供 token，让脚本走环境变量路径。
+
+环境变量方式（把 `你的 token` 换成真实 token）：
+
+Windows PowerShell（仅当前终端会话）：
+
+```powershell
+$env:WORKBUDDY_ACCESS_TOKEN = "你的 token"
+python3 "<技能文件夹>\scripts\checkin.py"
+```
+
+macOS / Linux：
+
+```sh
+WORKBUDDY_ACCESS_TOKEN="你的 token" python3 "<技能文件夹>/scripts/checkin.py"
+```
+
+也支持 `CODEBUDDY_ACCESS_TOKEN`。通常不必填其他字段；如果签到接口提示缺少用户或企业信息，可再设置 `WORKBUDDY_UID`、`WORKBUDDY_ENTERPRISE_ID`、`WORKBUDDY_DOMAIN`。
+
+临时验证可以用 `python3 <技能文件夹>/scripts/checkin.py --token "你的 token"`，但命令行历史可能留存凭据，日常不推荐。
+
+**关于获取 token**：客户端没有提供官方的 token 导出入口。这个兜底方式适合能从自己的客户端会话中取得 token 的用户（例如从开发者工具里查看客户端发出的请求）。token 等同于账号凭据：不要发给别人，不要贴进聊天或公开仓库。普通用户建议直接用客户端自带签到入口。
+
+**自动签到注意**：环境变量只对设置了它的进程生效。如果用系统定时任务，环境变量必须写进任务定义（Windows 计划任务用包装脚本设置变量，macOS 在 launchd plist 里写 `EnvironmentVariables`），否则到点运行时读不到。
+
 ## 如果你想自己输入命令（一般不需要）
 
 macOS：
